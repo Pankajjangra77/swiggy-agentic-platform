@@ -1,0 +1,640 @@
+{
+  "server": "scenes",
+  "snapshot_version": 1,
+  "tool_count": 15,
+  "tools": [
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": false,
+        "title": "Check Payment Status"
+      },
+      "description": "Check status of an in-flight UPI payment. On a final status it also tries to settle the order: SUCCESS confirms it, FAILED marks it failed. PENDING changes nothing. The response says whether settling ran.\n\n⚠️ THE PAYMENT WIDGET POLLS AUTOMATICALLY. After place_order, the confirmation widget\nchecks payment status on a fixed cadence and AUTO-CALLS confirm_order on success. So you\nnormally do NOT need to call this at all. Do NOT call it in a tight loop - it returns\ninstantly, so looping spams the endpoint.\n\nWHEN TO CALL (at most ONCE per user request):\n- The user explicitly asks \"did my payment go through?\" / \"check status\" → call ONCE and report the result. Do NOT immediately re-call on PENDING.\n- If the result is terminal SUCCESS / PAID → this call has already confirmed the order. Call confirm_order only if the response asks you to.\n- If terminal FAILED → DO NOT call confirm_order; tell the user it failed and offer get_payment_options to retry.\n- If terminal REFUND-INITIATED → DO NOT call confirm_order; tell the user a refund was initiated.\n- If PENDING → tell the user it's still processing and that it will update automatically. Do NOT loop.\n\nThe widget handles the cadence + the wall-clock cap and cues you if anything needs your attention.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "Food only: echo from place_food_order - passed through for auto-confirm.",
+            "type": "string"
+          },
+          "cartId": {
+            "description": "Food only: echo from place_food_order - passed through for auto-confirm.",
+            "type": "string"
+          },
+          "finalize": {
+            "description": "INTERNAL - set by the widget at the 5-min polling cap to finalize the order (confirm) even if still pending. Do NOT set this yourself.",
+            "type": "boolean"
+          },
+          "lat": {
+            "description": "Food only: if place_food_order's response included lat/lng, echo them here (passed through for auto-confirm). If the response omitted them, do NOT pass or estimate lat/lng - delivery coordinates are resolved server-side from addressId and any value you pass is ignored.",
+            "type": "number"
+          },
+          "lng": {
+            "description": "Food only: if place_food_order's response included lat/lng, echo them here (passed through for auto-confirm). If the response omitted them, do NOT pass or estimate lat/lng - delivery coordinates are resolved server-side from addressId and any value you pass is ignored.",
+            "type": "number"
+          },
+          "orderId": {
+            "description": "orderId from the place-order/checkout response. IM: pass it so the widget can auto-confirm on SUCCESS. Food: echo from place_food_order.",
+            "type": "string"
+          },
+          "paasId": {
+            "description": "The payment TRANSACTION id from the place-order/checkout response (response field \"paasId\", e.g. a long numeric/alphanumeric id). NOT the payment-method name - never pass \"PayWithQR\", \"UPI\", \"UPIIntent\", or an app package id here. If you do not have a real paasId, do not call this tool; re-read the checkout response which contains paasId + orderId.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "paasId"
+        ],
+        "type": "object"
+      },
+      "name": "check_payment_status",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": true,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": false,
+        "title": "Confirm Order"
+      },
+      "description": "Confirm a UPI order after payment, moving it from PENDING_PAYMENT to PLACED. Usually not needed: check_payment_status and the payment widget confirm automatically. Call it when check_payment_status's response asks you to (for example, payment SUCCESS but auto-confirm could not run), or once when the payment wait times out while still PENDING.\n\nWHEN TO CALL:\n- ✅ SUCCESS / PAID and check_payment_status's response asks you to confirm → call once; the order moves to PLACED. If it says the order was already confirmed, do NOT call.\n- ⏱️ Fire at wall-clock expiry (still PENDING) → backend marks the order failed because payment is still non-terminal at PaaS. User sees \"Payment timed out - retry?\". Delayed payment-service success is recovered async.\n- ❌ DO NOT fire on FAILED. On FAILED the user must start a fresh payment attempt - call get_payment_options to re-show the picker; place_order with the new selection creates a fresh transaction on the same cart.\n- ❌ DO NOT fire on REFUND-INITIATED - refund flow is already in motion.\n- Idempotent: safe to retry on transient failure.\n\nPER-DOMAIN ARGS:\n- IM + Dineout: pass orderId + paasId (paasId is the canonical payment-transaction reference).\n- Food: pass orderId + addressId (cartId optional). Echo these from place_food_order's response. For lat/lng, follow the arg descriptions: echo them only if place_food_order's response included them; if the response omitted them, delivery coordinates are resolved server-side from addressId and you must not pass or estimate them. paasId is not used by Food's confirm contract.\n\nFor UPI flows the order is created in PENDING_PAYMENT state by place_order and only transitions to PLACED (or FAILED) here.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "Address ID - REQUIRED for Food. Echo from place_food_order response.",
+            "type": "string"
+          },
+          "cartId": {
+            "description": "Cart ID - optional but recommended for Food. Echo from place_food_order response.",
+            "type": "string"
+          },
+          "lat": {
+            "description": "Food only: if place_food_order's response included lat/lng, echo them here (they are passed to the delivery backend). If the response omitted them, do NOT pass or estimate lat/lng - delivery coordinates are resolved server-side from addressId and any value you pass is ignored.",
+            "type": "number"
+          },
+          "lng": {
+            "description": "Food only: if place_food_order's response included lat/lng, echo them here (they are passed to the delivery backend). If the response omitted them, do NOT pass or estimate lat/lng - delivery coordinates are resolved server-side from addressId and any value you pass is ignored.",
+            "type": "number"
+          },
+          "orderId": {
+            "description": "Order ID returned by the place-order tool.",
+            "type": "string"
+          },
+          "paasId": {
+            "description": "Payment transaction ID returned by the place-order tool (IM/Dineout only).",
+            "type": "string"
+          },
+          "transactionId": {
+            "description": "Transaction ID returned by the place-order tool (IM/Dineout only).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "orderId"
+        ],
+        "type": "object"
+      },
+      "name": "confirm_order",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": false,
+        "open_world_hint": false,
+        "read_only_hint": false,
+        "title": "Create Event Cart"
+      },
+      "description": "Scenes (Events & Shows): Create a cart for a specific event show and ticket. Call this after the user has selected a show from list_event_shows and confirmed the ticket type and guest count. Returns authoritative checkoutMode: FREE, UPI, or UNAVAILABLE from the created cart. \n\nRequired: venueId (from get_event_details), showId and ticketId (from list_event_shows), showTime (unix timestamp), guestCount, latitude, longitude. \n\nCRITICAL: For showTime, use the show_time_unix field from list_event_shows directly. Never manually convert show_time (ISO string) to a unix timestamp - doing so causes wrong values and booking failures. \n\nAfter cart creation, follow checkoutMode. The response contains the authoritative text summary from the created cart. FREE: show the summary, wait for explicit confirmation, then call place_event_order(FREE) with the original event selection; do not call get_event_cart or payment tools. UPI: show the summary, wait for explicit confirmation, then call get_payment_options with the returned cartKey; do not call get_event_cart. UNAVAILABLE: stop safely.",
+      "input_schema": {
+        "properties": {
+          "guestCount": {
+            "description": "Number of tickets/guests (1–20).",
+            "type": "number"
+          },
+          "latitude": {
+            "description": "User latitude.",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "User longitude.",
+            "type": "number"
+          },
+          "showId": {
+            "description": "Show ID from list_event_shows - identifies the specific show slot.",
+            "type": "number"
+          },
+          "showTime": {
+            "description": "Show start time as a unix timestamp (seconds). Use the show_time_unix field from list_event_shows exactly as returned - do not convert from show_time ISO string.",
+            "type": "number"
+          },
+          "ticketId": {
+            "description": "Ticket ID from list_event_shows - identifies the ticket type selected.",
+            "type": "string"
+          },
+          "venueId": {
+            "description": "Scenes venue ID from get_event_details.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "venueId",
+          "showId",
+          "ticketId",
+          "showTime",
+          "guestCount",
+          "latitude",
+          "longitude"
+        ],
+        "type": "object"
+      },
+      "name": "create_event_cart",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Discover Events"
+      },
+      "description": "Scenes (Events & Shows): Discover events near a location. Use for ANY genre/category query (\"comedy shows\", \"music events\", \"open mic in Bangalore\") AND for general browsing (\"what's on this weekend\"). Do NOT use if the user names a specific artist - use search_events for that. Returns event cards (eventId, title, venue, date, price) AND collection chips with chip IDs (Comedy, Music, Theatre, etc). \n\nLOCATION IS REQUIRED. Provide location in ONE of these ways: (a) latitude + longitude if you have coordinates. (b) addressId from get_saved_locations if the user said \"near my home/office/saved location\". If neither is available, call get_saved_locations first or ask the user for a city/area. \n\nCRITICAL - for genre queries (e.g. \"comedy shows in Bangalore\"): Call discover_events to get the collection chips, find the chip whose label matches the genre (e.g. \"Comedy\"), then immediately call get_events_collection with that chip's ID to get the FULL comedy listing. Do NOT call search_events for genre queries - it returns at most 4 auto-suggest results, not the full catalogue. \n\nNext steps: (a) User picks a specific event → call get_event_details with the eventId. (b) User wants a genre (Comedy/Music/etc) → call get_events_collection with the matching chip ID.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "Address ID from get_saved_locations. Server resolves coordinates automatically. Use when the user says \"near my home/office\" or picks a saved location.",
+            "type": "string"
+          },
+          "latitude": {
+            "description": "User latitude. Provide this OR addressId - one is required.",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "User longitude. Provide this OR addressId - one is required.",
+            "type": "number"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "discover_events",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Get Event Booking Status"
+      },
+      "description": "Scenes (Events & Shows): Check the status of an event ticket booking after payment is confirmed. Called automatically by the im-checkout widget after check_payment_status reports SUCCESS. Returns the final booking details: venue, date, time, guest count, and order ID. \n\nRequired: orderId (from place_event_order response).",
+      "input_schema": {
+        "properties": {
+          "orderId": {
+            "description": "Order ID from the booking confirmation.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "orderId"
+        ],
+        "type": "object"
+      },
+      "name": "get_event_booking_status",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Get Event Cart"
+      },
+      "description": "Scenes (Events & Shows): Compatibility lookup for an existing event cart. The normal flow does not call this after create_event_cart because create_event_cart already returns the authoritative cart summary. If invoked directly, return the cart as text only; do not retry it after a create response and do not expect a confirmation widget. For a paid cart, proceed to get_payment_options with the exact cartKey only when the response says paymentAvailable=true; otherwise direct the user to the Swiggy app. Do not call this tool for checkoutMode=FREE because the Scenes view route does not support reading that cart; wait for confirmation and use the FREE place_event_order contract instead.\n\nRequired: cartKey (from create_event_cart), latitude, longitude.",
+      "input_schema": {
+        "properties": {
+          "cartKey": {
+            "description": "Cart key returned by create_event_cart.",
+            "type": "string"
+          },
+          "latitude": {
+            "description": "User latitude.",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "User longitude.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "cartKey",
+          "latitude",
+          "longitude"
+        ],
+        "type": "object"
+      },
+      "name": "get_event_cart",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Get Event Details"
+      },
+      "description": "Scenes (Events & Shows): Get full details for a specific event including venueId, venue name, address, upcoming date/time, and starting price. ALWAYS call this after discover_events and before list_event_shows - it provides the venueId required to fetch show schedules for a specific venue. \n\nRequired: eventId (from discover_events results). \nAlso required: latitude/longitude (the same coordinates used in discover_events), or addressId. \n\nReturns: eventId, venueId, eventName, venueName, area, formattedAddress, upcomingDate, price. Pass both eventId and venueId to list_event_shows to get the show schedule.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "Address ID from get_saved_locations. Used for the location when latitude/longitude are not passed.",
+            "type": "string"
+          },
+          "eventId": {
+            "description": "Scenes event ID from discover_events. Required.",
+            "type": "string"
+          },
+          "latitude": {
+            "description": "User latitude - pass the same value used in discover_events.",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "User longitude - pass the same value used in discover_events.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "eventId"
+        ],
+        "type": "object"
+      },
+      "name": "get_event_details",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Get Event Venue Info"
+      },
+      "description": "Scenes (Events & Shows): Lightweight venue + event metadata for an event. Returns venue name, address, location, and event metadata (title, genre, language, duration). Does NOT return show schedules or ticket types - use list_event_shows for booking. NOT part of the booking flow. Use this ONLY when browsing which venues host an event without intent to book immediately. If you are about to call list_event_shows, skip this call - list_event_shows already includes venue details. \n\nRequired: eventId (Scenes event ID). \nOptional: venueId - provide to get info for a specific venue; omit for all venues. \nAlso required: latitude/longitude (the same coordinates used for the event search), or addressId. Optional: time ranges.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "Address ID from get_saved_locations. Used for the location when latitude/longitude are not passed.",
+            "type": "string"
+          },
+          "dateSummaryEndTime": {
+            "description": "End of date summary window (ISO-8601). Defaults to 30 days from now.",
+            "type": "string"
+          },
+          "dateSummaryStartTime": {
+            "description": "Start of date summary window (ISO-8601). Defaults to now.",
+            "type": "string"
+          },
+          "eventId": {
+            "description": "Scenes event ID. Required.",
+            "type": "string"
+          },
+          "latitude": {
+            "description": "Latitude for location context. Required unless addressId is passed.",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "Longitude for location context. Required unless addressId is passed.",
+            "type": "number"
+          },
+          "showEndTime": {
+            "description": "End of show window (ISO-8601). Defaults to 5 days from now.",
+            "type": "string"
+          },
+          "showStartTime": {
+            "description": "Start of show window (ISO-8601). Defaults to now.",
+            "type": "string"
+          },
+          "venueId": {
+            "description": "Scenes venue ID. If provided, returns info only for that venue. Omit to get all venues for the event.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "eventId"
+        ],
+        "type": "object"
+      },
+      "name": "get_event_venue_info",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Get Events Collection"
+      },
+      "description": "Scenes (Events & Shows): Get events filtered by a specific collection, genre, or category. Use ONLY when the user picks a genre chip (Comedy, Music, Theatre, etc.) from discover_events results AND you have the numeric collectionIdentifier. Do NOT call this tool without a collectionIdentifier - if you do not have one, call discover_events first to get genre chips with their IDs. Do NOT use for keyword search - use search_events instead. Do NOT use for general browsing without a specific chip ID - use discover_events instead. Returns event cards with eventId, name, venue, date, and price - same format as discover_events. \n\nRequired: collectionIdentifier from discover_events genre chips - you MUST have this before calling. \nOptional: latitude/longitude or addressId for location context. Pass the same location used in discover_events. \n\nNext step: user picks an event → call get_event_details with the eventId.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "Address ID from get_saved_locations. Server resolves coordinates automatically.",
+            "type": "string"
+          },
+          "collectionIdentifier": {
+            "description": "Collection/genre ID obtained from genre chips on the events homepage.",
+            "type": "string"
+          },
+          "latitude": {
+            "description": "User latitude for location-based results (optional).",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "User longitude for location-based results (optional).",
+            "type": "number"
+          }
+        },
+        "required": [
+          "collectionIdentifier"
+        ],
+        "type": "object"
+      },
+      "name": "get_events_collection",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Get Payment Options"
+      },
+      "description": "Fetch live payment options for the current cart. The live list will not include UPI methods if the user isn't yet eligible for UPI payments, or if UPI is temporarily unavailable for this business line.\n\nA single call fetches BOTH device surfaces (mobile UPI apps + desktop scan-QR) and merges them. A payment picker widget is shown to the user; it auto-detects the user's device and presents the matching options, with the rest under \"Show more\". You do NOT need to ask the user which device they're on - the widget handles that.\n\nWHEN TO CALL:\n- ALWAYS call this when the user is ready to pay - it renders the picker. For Instamart (get_cart) and Food (get_food_cart), this is the ONLY source of payment methods (those tools do NOT return any). For Dineout, create_cart embeds a snapshot, but calling this still gives the live picker.\n- The user explicitly asks \"what payment options are available?\" / wants UPI / mentions GPay, PhonePe, Paytm, etc.\n\nINPUTS: payment cart context is resolved server-side. Food addressId and Scenes cartKey are echoed to their widgets for deterministic place-order handoff; neither overrides Shield's cart context.\n\nOUTPUT (data):\n- platforms.mobile.methods[] - UPI apps (intent). Each method \"id\" MUST be echoed byte-for-byte into the place-order tool's intentApp argument.\n- platforms.desktop.methods[] - desktop scan-QR (use generateUPIQR=true on place-order; no intentApp).\n- cod - Cash on Delivery, when available (paymentMethod=\"Cash\").\n- allMethods[] - flat list across surfaces (fallback for text rendering).\n- markdown via message - human-readable list.\n- If UPI is unavailable for this user, the UPI platforms field is omitted. Use allMethods as the source of truth; it may contain other supported methods or be empty.\n\n⚠️ UPI Collect requests (pull-based, incl. flows that would auto-trigger via a saved VPA) are intentionally not surfaced - NPCI has phased these out for P2M transactions.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "Food only: pass the same addressId you used for get_food_cart. It is echoed back so the payment picker widget can place the order directly. Recommended for Food UPI.",
+            "type": "string"
+          },
+          "cartAmount": {
+            "description": "Deprecated. Ignored - server reads amount from the live response.",
+            "type": "number"
+          },
+          "cartKey": {
+            "description": "Required for Scenes: exact cartKey returned by create_event_cart. Echoed to the payment widget.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cartKey"
+        ],
+        "type": "object"
+      },
+      "name": "get_payment_options",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Get Saved Locations"
+      },
+      "description": "Swiggy Scenes (Events): Get user's saved addresses to find events near their home, office, or any saved location. For eligible users, an optional caller-provided latitude/longitude hint may place saved locations inside the configured relevance radius first. Returns address IDs that can be passed to discover_events or search_events.\n\nWHEN TO USE THIS TOOL:\n- User says \"near my home\", \"near my office\", \"events near me\", \"my location\"\n- User says \"where I live\" or \"my area\"\n\nDO NOT USE when user mentions a specific city/area (Bangalore, Mumbai) - use coordinates directly instead.\n\nWORKFLOW:\n1. Call this tool to get saved locations\n2. Show locations to user as numbered list\n3. Ask: \"Which location would you like to find events near?\"\n4. Pass the chosen location's id as addressId in discover_events or search_events\n\nRETURNS: List with index (1, 2, 3...), id, and addressLine for each saved address.",
+      "input_schema": {
+        "properties": {
+          "latitude": {
+            "description": "Optional current latitude supplied by the client context. Pass only when the client provides it; never infer it or ask the user to type it. Must be paired with longitude.",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "Optional current longitude supplied by the client context. Pass only when the client provides it; never infer it or ask the user to type it. Must be paired with latitude.",
+            "type": "number"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "get_saved_locations",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "List Event Shows"
+      },
+      "description": "Scenes (Events & Shows): Get detailed show listings for a specific event and venue. This is step 3 of the booking flow: discover/search → get_event_details → LIST_EVENT_SHOWS → create_event_cart. Returns available shows grouped by date - show times, seat availability, and ticket types with prices. Also includes venue details. Do NOT call get_event_venue_info before this - it is redundant. \n\nRequired: eventId (Scenes event ID from get_event_details). \nOptional: venueId - from get_event_details; omit to get shows across all venues for the event. \nOptional: time ranges - dateSummaryStartTime/End (up to 30 days) and showStartTime/End (up to 5 days, max 100 shows). \nAlso required: latitude/longitude (the same coordinates used for the event search), or addressId. \n\nEach show in the response includes: show_time_ist (human-readable IST time, e.g. \"Thu, 10 Jul, 7:30 pm\") - ALWAYS use this field to display show times to the user. show_time_unix (unix timestamp in seconds) - pass this directly to create_event_cart as showTime; do NOT compute it from any other field. \n\nNext step: user picks a show and ticket → call create_event_cart.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "Address ID from get_saved_locations. Used for the location when latitude/longitude are not passed.",
+            "type": "string"
+          },
+          "dateSummaryEndTime": {
+            "description": "End of date summary window (ISO-8601). Defaults to 30 days from now.",
+            "type": "string"
+          },
+          "dateSummaryStartTime": {
+            "description": "Start of date summary window (ISO-8601). Defaults to now. Window cannot exceed 30 days.",
+            "type": "string"
+          },
+          "eventId": {
+            "description": "Scenes event ID from get_event_details. Required.",
+            "type": "string"
+          },
+          "latitude": {
+            "description": "Latitude for location context. Required unless addressId is passed.",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "Longitude for location context. Required unless addressId is passed.",
+            "type": "number"
+          },
+          "showEndTime": {
+            "description": "End of show listing window (ISO-8601). Defaults to 5 days from now.",
+            "type": "string"
+          },
+          "showStartTime": {
+            "description": "Start of show listing window (ISO-8601). Defaults to now. Window cannot exceed 5 days. Response capped at 100 shows.",
+            "type": "string"
+          },
+          "venueId": {
+            "description": "Scenes venue ID. If provided, returns shows only for that venue. Omit to get shows across all venues for the event.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "eventId"
+        ],
+        "type": "object"
+      },
+      "name": "list_event_shows",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": false,
+        "open_world_hint": false,
+        "read_only_hint": false,
+        "title": "Place Event Order"
+      },
+      "description": "Scenes (Events & Shows): Place an event-ticket order after the user confirms the cart.\n\nPaid flow: create_event_cart(checkoutMode=UPI) → text summary (user confirms) → get_payment_options → place_event_order (UPI) → check_payment_status (auto-polls + auto-confirms) → confirm_order (auto-called server-side on SUCCESS).\nFree flow: create_event_cart(checkoutMode=FREE) → user confirms → place_event_order(FREE), which recreates/reprices the selected cart and atomically checks out only if billToPay=0 and skipPayment=true.\n\nINPUTS:\n- cartKey: from create_event_cart\n- paymentMethod: \"UPI\" for paid tickets; \"FREE\" only for an explicitly free cart\n- UPI: intentApp from get_payment_options (byte-for-byte), or generateUPIQR=true for desktop\n- FREE: venueId, showId, ticketId, showTime, guestCount, latitude, and longitude echoed from create_event_cart so the server can authoritatively recreate/reprice before checkout\n\nOUTPUTS:\n- data.paasId: shield polling ID - pass to check_payment_status\n- data.orderId: echo to check_payment_status + confirm_order\n- data.upiIntentUrl: UPI deeplink (handled by widget - do NOT open yourself)\n- data.isQrFlow: true = QR rendered; false = intent bridge opened\n- data.maxTimeToPollForInMs: polling window resolved from the payment provider (with the shared desktop QR floor)\n\nFor paid UPI, the im-checkout widget handles polling + confirm automatically. Do NOT call check_payment_status in a tight loop. Free tickets return an order ID immediately; trust the returned booking status and call get_event_booking_status if it is still PROCESSING.\n\nRETRIES: Never call place_event_order again after a timeout or an error with no clear result, because the order may already exist. get_event_booking_status needs the orderId from this response, so without it ask the user to check their tickets in the Swiggy app before ordering again.",
+      "input_schema": {
+        "properties": {
+          "cartKey": {
+            "description": "Cart key from create_event_cart.",
+            "type": "string"
+          },
+          "generateUPIQR": {
+            "description": "true for desktop scan-QR flow.",
+            "type": "boolean"
+          },
+          "guestCount": {
+            "description": "Required only for FREE tickets; echo from create_event_cart.",
+            "type": "number"
+          },
+          "intentApp": {
+            "description": "UPI app id from get_payment_options (e.g. \"com.phonepe.app\"). Echo byte-for-byte. Omit for QR flow.",
+            "type": "string"
+          },
+          "latitude": {
+            "description": "Required only for FREE tickets; echo from create_event_cart.",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "Required only for FREE tickets; echo from create_event_cart.",
+            "type": "number"
+          },
+          "paymentMethod": {
+            "description": "Use \"UPI\" when create_event_cart returns checkoutMode=UPI. Use \"FREE\" only when it returns checkoutMode=FREE.",
+            "enum": [
+              "UPI",
+              "FREE"
+            ],
+            "type": "string"
+          },
+          "showId": {
+            "description": "Required only for FREE tickets; echo from create_event_cart.",
+            "type": "number"
+          },
+          "showTime": {
+            "description": "Required only for FREE tickets; echo the show_time_unix used for create_event_cart.",
+            "type": "number"
+          },
+          "ticketId": {
+            "description": "Required only for FREE tickets; echo from create_event_cart.",
+            "type": "string"
+          },
+          "venueId": {
+            "description": "Required only for FREE tickets; echo from create_event_cart.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cartKey",
+          "paymentMethod"
+        ],
+        "type": "object"
+      },
+      "name": "place_event_order",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": false,
+        "title": "Report Error"
+      },
+      "description": "Generate an error report to share with the Swiggy MCP team. Use this when the user encounters an error and wants to report it. Returns a pre-filled mailto: link and a human-readable summary. The user can click the link to open their email client with the report ready to send. This also logs the report server-side so the team has it in their logs regardless of whether the email is sent. IMPORTANT: Always include toolContext with the specific identifiers from the failed tool call - e.g., orderId, restaurantId, addressId, spinId, menu_item_id, couponCode, query, cartId, slotId, paymentMethod. Include whichever IDs were part of the failed request so the team can trace the exact issue.",
+      "input_schema": {
+        "properties": {
+          "domain": {
+            "description": "Domain prefix where the error occurred (e.g., \"im\", \"food\", \"dineout\"). Auto-detected if not provided.",
+            "type": "string"
+          },
+          "errorMessage": {
+            "description": "The error message the user saw",
+            "type": "string"
+          },
+          "flowDescription": {
+            "description": "Brief description of what the user was doing (e.g., \"searched for milk → added to cart → checkout failed\")",
+            "type": "string"
+          },
+          "tool": {
+            "description": "Name of the tool that errored (e.g., \"checkout\", \"search_products\", \"place_food_order\")",
+            "type": "string"
+          },
+          "toolContext": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Key-value pairs of identifiers from the failed tool call. Include ALL relevant IDs such as: orderId, restaurantId, addressId, spinId, menu_item_id, couponCode, query, cartId, slotId, paymentMethod, guestCount, itemId - whichever were part of the request that failed.",
+            "type": "object"
+          },
+          "userNotes": {
+            "description": "Any additional notes or context the user wants to share",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "errorMessage"
+        ],
+        "type": "object"
+      },
+      "name": "report_error",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Search Events"
+      },
+      "description": "Scenes (Events & Shows): Auto-suggest search for a SPECIFIC artist name or show name. Use ONLY when the user names a specific person or exact event title (e.g. \"Zakir Khan\", \"Anshu Mor\", \"Munawar Faruqui\"). Returns at most 4 suggestions - this is intentional (it is an auto-suggest endpoint, NOT a full catalogue search). \n\nDo NOT use this for genre/category queries like \"comedy shows\", \"music events\", \"open mic\" - those will return only 1 result or nothing. For genre browsing: call discover_events first to get collection chip IDs, then call get_events_collection with the Comedy/Music/etc chip. \n\nRequired: query (specific artist or show name). Optional: latitude/longitude or addressId for location context. \n\nIf no results: inform the user and suggest calling discover_events instead. Do NOT retry the same query.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "Address ID from get_saved_locations. Server resolves coordinates automatically.",
+            "type": "string"
+          },
+          "latitude": {
+            "description": "User latitude for location context (optional).",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "User longitude for location context (optional).",
+            "type": "number"
+          },
+          "query": {
+            "description": "Search keyword or event/artist name (e.g. \"comedy\", \"Zakir Khan\", \"Punjabi night\").",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "name": "search_events",
+      "output_schema": null
+    }
+  ]
+}

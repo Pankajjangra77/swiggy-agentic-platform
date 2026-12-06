@@ -1,0 +1,45 @@
+[importlinter]
+root_package = swiggy_agent
+include_external_packages = True
+
+[importlinter:contract:layers]
+name = Hexagonal layers (outer may import inner, never the reverse)
+type = layers
+layers =
+    swiggy_agent.interfaces
+    swiggy_agent.bootstrap
+    swiggy_agent.infrastructure
+    swiggy_agent.application
+    swiggy_agent.domain
+
+[importlinter:contract:pure-domain]
+name = Domain is pure (no I/O or framework imports)
+type = forbidden
+source_modules =
+    swiggy_agent.domain
+forbidden_modules =
+    httpx
+    mcp
+    langgraph
+    langchain_core
+    cryptography
+    pydantic_settings
+    sqlalchemy
+    redis
+    fastapi
+    livekit
+
+[importlinter:contract:app-no-vendors]
+name = Application depends on ports, not vendor SDKs
+type = forbidden
+source_modules =
+    swiggy_agent.application
+forbidden_modules =
+    httpx
+    mcp
+    cryptography
+    pydantic_settings
+    sqlalchemy
+    redis
+    fastapi
+    livekit

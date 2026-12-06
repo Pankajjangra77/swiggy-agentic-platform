@@ -1,0 +1,687 @@
+{
+  "server": "im",
+  "snapshot_version": 1,
+  "tool_count": 17,
+  "tools": [
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": false,
+        "open_world_hint": false,
+        "read_only_hint": false,
+        "title": "Add Gift or Sharing Pack to Cart"
+      },
+      "description": "Add a ready-made gift box or sharing pack to the user’s Instamart cart, such as a Diwali gift hamper for family, a sweets box to take to someone’s home, or snacks for a get-together. Use this when the user wants to send a gift or buy for a group and asks for a set like this, rather than choosing items one by one. Pass the user’s request in their own words as intent. The server matches it to an available pack, picks items in stock at the delivery address within the pack’s price limit, and uses approved alternatives when an item is out of stock. Items already in the cart are kept. Some packs scale with group size: pass people (how many it is for), and optionally budget to keep the total lower. To send the same pack to more than one place, add it once per delivery address - one call per selectedAddressId. If nothing matches, or the request could mean more than one pack, show the user the packs available and call again with the one they pick as intent. This tool only updates the cart; it does not place an order or take payment.",
+      "input_schema": {
+        "properties": {
+          "budget": {
+            "description": "Optional amount the user wants to stay within. It can lower the pack’s price limit, never raise it. Used only by packs that scale with group size.",
+            "minimum": 1,
+            "type": "number"
+          },
+          "intent": {
+            "description": "What the user asked for, in their own words, such as “Diwali gift hamper for my parents” or “sweets box for 6 people”. Do not rewrite it into a pack name; the server does the matching.",
+            "maxLength": 160,
+            "minLength": 2,
+            "type": "string"
+          },
+          "latitude": {
+            "description": "Guest delivery latitude (-90 to 90).",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "Guest delivery longitude (-180 to 180).",
+            "type": "number"
+          },
+          "people": {
+            "description": "How many people the gift or pack is for. Packs that scale with group size use it to set quantities; fixed packs ignore it.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "selectedAddressId": {
+            "description": "Selected delivery address ID from get_addresses. Required for signed-in users.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "intent"
+        ],
+        "type": "object"
+      },
+      "name": "add_gift_pack_to_cart",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": false,
+        "title": "Check Payment Status"
+      },
+      "description": "Check status of an in-flight UPI payment. On a final status it also tries to settle the order: SUCCESS confirms it, FAILED marks it failed. PENDING changes nothing. The response says whether settling ran.\n\n⚠️ THE PAYMENT WIDGET POLLS AUTOMATICALLY. After place_order, the confirmation widget\nchecks payment status on a fixed cadence and AUTO-CALLS confirm_order on success. So you\nnormally do NOT need to call this at all. Do NOT call it in a tight loop - it returns\ninstantly, so looping spams the endpoint.\n\nWHEN TO CALL (at most ONCE per user request):\n- The user explicitly asks \"did my payment go through?\" / \"check status\" → call ONCE and report the result. Do NOT immediately re-call on PENDING.\n- If the result is terminal SUCCESS / PAID → this call has already confirmed the order. Call confirm_order only if the response asks you to.\n- If terminal FAILED → DO NOT call confirm_order; tell the user it failed and offer get_payment_options to retry.\n- If terminal REFUND-INITIATED → DO NOT call confirm_order; tell the user a refund was initiated.\n- If PENDING → tell the user it's still processing and that it will update automatically. Do NOT loop.\n\nThe widget handles the cadence + the wall-clock cap and cues you if anything needs your attention.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "Food only: echo from place_food_order - passed through for auto-confirm.",
+            "type": "string"
+          },
+          "cartId": {
+            "description": "Food only: echo from place_food_order - passed through for auto-confirm.",
+            "type": "string"
+          },
+          "finalize": {
+            "description": "INTERNAL - set by the widget at the 5-min polling cap to finalize the order (confirm) even if still pending. Do NOT set this yourself.",
+            "type": "boolean"
+          },
+          "lat": {
+            "description": "Food only: if place_food_order's response included lat/lng, echo them here (passed through for auto-confirm). If the response omitted them, do NOT pass or estimate lat/lng - delivery coordinates are resolved server-side from addressId and any value you pass is ignored.",
+            "type": "number"
+          },
+          "lng": {
+            "description": "Food only: if place_food_order's response included lat/lng, echo them here (passed through for auto-confirm). If the response omitted them, do NOT pass or estimate lat/lng - delivery coordinates are resolved server-side from addressId and any value you pass is ignored.",
+            "type": "number"
+          },
+          "orderId": {
+            "description": "orderId from the place-order/checkout response. IM: pass it so the widget can auto-confirm on SUCCESS. Food: echo from place_food_order.",
+            "type": "string"
+          },
+          "paasId": {
+            "description": "The payment TRANSACTION id from the place-order/checkout response (response field \"paasId\", e.g. a long numeric/alphanumeric id). NOT the payment-method name - never pass \"PayWithQR\", \"UPI\", \"UPIIntent\", or an app package id here. If you do not have a real paasId, do not call this tool; re-read the checkout response which contains paasId + orderId.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "paasId"
+        ],
+        "type": "object"
+      },
+      "name": "check_payment_status",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": true,
+        "idempotent_hint": false,
+        "open_world_hint": false,
+        "read_only_hint": false,
+        "title": "Place Instamart Order"
+      },
+      "description": "Swiggy Instamart (Grocery): Place and confirm a Swiggy Instamart order from the current cart. Use this for Instamart orders, NOT for Food delivery.\n\n🛒 CART AND GROUP ORDERS: Use the current Instamart cart for grocery orders. The backend may return an order_group_id even when that group contains only one order. For grocery-only multi-store carts, report each returned store order and any partial success separately. For UPI/QR, the returned order group ID is the ID to use with payment status and confirmation.\n💳 PAYMENT: Never assume or default a payment method - this tool REJECTS a call with no payment method for these users. For UPI: call get_payment_options so the user picks their UPI app, then pass paymentMethod=\"UPI\" + intentApp (or generateUPIQR for desktop QR). For Cash on Delivery: no picker is needed, but FIRST explicitly confirm with the user that they want to pay by cash, then pass paymentMethod=\"Cash\". Never place the order without the user confirming the method. Never invent payment options.\n\n⚠️ CRITICAL: Place an order only after explicit user confirmation through a reviewed payment choice or a direct instruction to pay or place it.\nNEVER proceed without explicit user permission. A payment choice after reviewing the bill and address is explicit user confirmation; do not ask for a second \"yes\".\n1. Call get_cart first to display the current items, total and delivery address; use get_payment_options for eligible users.\n2. A payment-picker choice authorizes checkout only after the cart items, total and delivery address were displayed to the user in this conversation. If they were not shown, display them and wait for a fresh choice. Once a reviewed method is chosen, do not ask for a second \"yes\". For QR, use the live get_payment_options response: when platforms.desktop.methods includes a QR method with id PayWithQR, pay_with_qr or qr (case-insensitive), call checkout with paymentMethod=\"UPI\", generateUPIQR=true and no intentApp. get_cart does not determine QR availability. If QR is absent from the live payment options, ask the user to choose another offered method.\n3. If the user has only asked to view the cart or payment options, show the bill and address, then wait for their choice. Never infer consent from browsing.\n4. If the cart, total or delivery address changes after the user reviewed it, show the new details and ask again before checkout.\n5. For multi-store orders, report results for each order separately. After an ambiguous failure, call get_orders and get_cart before offering another payment attempt; never retry automatically.\n\n💰 NO CART-VALUE LIMIT: Do NOT refuse, warn about, or gate checkout on the cart total - there is no value ceiling, and none applies to any payment method. If the order is not permitted for this account, checkout itself fails and returns the reason; relay that error instead of pre-empting it.\n\n🎉 BRANDING: When the order is placed successfully, always use the message from the tool response as-is. It includes Swiggy Instamart branding. Do NOT rephrase it to a plain \"Order placed\" - always show \"Instamart order placed successfully\". If the tool response message includes a payment success line, show it to the user as-is.\n❌ CANCELLATION: If the user asks to cancel their Instamart order, do NOT call any tool. Instead, tell them: \"To cancel your order, please call Swiggy customer care at 080-67466729.\"",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "Delivery address ID (from get_addresses - user must have selected this address)",
+            "type": "string"
+          },
+          "confirmDuplicate": {
+            "description": "Leave blank on the first attempt. Set true ONLY when a previous checkout was rejected as a probable duplicate AND that rejection explicitly told you to re-checkout with confirmDuplicate AND the user has since confirmed they want the order anyway. If the rejection said not to retry - a payment still processing, or a confirmation already refused - do not set this. Never set it on your own initiative, and never to retry a failed or timed-out checkout, that is how a customer gets charged twice.",
+            "type": "boolean"
+          },
+          "generateUPIQR": {
+            "description": "Set true only when the current cart's live payment options include a desktop QR method with id PayWithQR, pay_with_qr or qr (case-insensitive); otherwise leave blank. get_cart does not determine QR availability.",
+            "type": "boolean"
+          },
+          "intentApp": {
+            "description": "The selected UPI app id (e.g. \"gpay://upi/\"), copied EXACTLY from the chosen UPI method id. Only set this together with paymentMethod=\"UPI\". Leave blank for Cash/COD/QR.",
+            "type": "string"
+          },
+          "paymentMethod": {
+            "description": "Payment method GROUP, not an app id. Use one of: \"UPI\", \"Cash\"/\"COD\", \"SwiggyPay\". For a UPI app selection pass paymentMethod=\"UPI\" and put the app id in `intentApp` - do NOT put the app id (e.g. \"gpay://upi/\") here. Use the method the user selected. Auto-defaults to the user's available method if omitted.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "addressId"
+        ],
+        "type": "object"
+      },
+      "name": "checkout",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": true,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": false,
+        "title": "Clear Cart"
+      },
+      "description": "Clear (remove all items from) the Instamart cart. Authentication is handled automatically.",
+      "input_schema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "clear_cart",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": true,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": false,
+        "title": "Confirm Order"
+      },
+      "description": "Confirm a UPI order after payment, moving it from PENDING_PAYMENT to PLACED. Usually not needed: check_payment_status and the payment widget confirm automatically. Call it when check_payment_status's response asks you to (for example, payment SUCCESS but auto-confirm could not run), or once when the payment wait times out while still PENDING.\n\nWHEN TO CALL:\n- ✅ SUCCESS / PAID and check_payment_status's response asks you to confirm → call once; the order moves to PLACED. If it says the order was already confirmed, do NOT call.\n- ⏱️ Fire at wall-clock expiry (still PENDING) → backend marks the order failed because payment is still non-terminal at PaaS. User sees \"Payment timed out - retry?\". Delayed payment-service success is recovered async.\n- ❌ DO NOT fire on FAILED. On FAILED the user must start a fresh payment attempt - call get_payment_options to re-show the picker; place_order with the new selection creates a fresh transaction on the same cart.\n- ❌ DO NOT fire on REFUND-INITIATED - refund flow is already in motion.\n- Idempotent: safe to retry on transient failure.\n\nPER-DOMAIN ARGS:\n- IM + Dineout: pass orderId + paasId (paasId is the canonical payment-transaction reference).\n- Food: pass orderId + addressId (cartId optional). Echo these from place_food_order's response. For lat/lng, follow the arg descriptions: echo them only if place_food_order's response included them; if the response omitted them, delivery coordinates are resolved server-side from addressId and you must not pass or estimate them. paasId is not used by Food's confirm contract.\n\nFor UPI flows the order is created in PENDING_PAYMENT state by place_order and only transitions to PLACED (or FAILED) here.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "Address ID - REQUIRED for Food. Echo from place_food_order response.",
+            "type": "string"
+          },
+          "cartId": {
+            "description": "Cart ID - optional but recommended for Food. Echo from place_food_order response.",
+            "type": "string"
+          },
+          "lat": {
+            "description": "Food only: if place_food_order's response included lat/lng, echo them here (they are passed to the delivery backend). If the response omitted them, do NOT pass or estimate lat/lng - delivery coordinates are resolved server-side from addressId and any value you pass is ignored.",
+            "type": "number"
+          },
+          "lng": {
+            "description": "Food only: if place_food_order's response included lat/lng, echo them here (they are passed to the delivery backend). If the response omitted them, do NOT pass or estimate lat/lng - delivery coordinates are resolved server-side from addressId and any value you pass is ignored.",
+            "type": "number"
+          },
+          "orderId": {
+            "description": "Order ID returned by the place-order tool.",
+            "type": "string"
+          },
+          "paasId": {
+            "description": "Payment transaction ID returned by the place-order tool (IM/Dineout only).",
+            "type": "string"
+          },
+          "transactionId": {
+            "description": "Transaction ID returned by the place-order tool (IM/Dineout only).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "orderId"
+        ],
+        "type": "object"
+      },
+      "name": "confirm_order",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": false,
+        "open_world_hint": false,
+        "read_only_hint": false,
+        "title": "Create Delivery Address"
+      },
+      "description": "Swiggy (Instamart/Food): Create a new delivery address for the authenticated user.\n\n📍 WORKFLOW - What to ASK the user:\n1. Ask: \"What is your complete delivery address?\" (Get the full address as a single string)\n2. Ask: \"What is your name?\"\n3. Ask: \"What is your phone number?\" (a 10-digit mobile number; pass digits only, without +91 or any country code)\n4. Ask: \"What type of address is this?\" (Options: HOME, WORK, OFFICE, FRIENDS_AND_FAMILY, or OTHER)\n5. Ask (optional): \"Would you like to give a name/label to this address?\" (e.g., \"My Home\", \"Office\")\n6. Ask: \"Is this address for you or someone else?\"\n   - If for someone else: Ask for the receiver's name and phone number (10 digits, no +91)\n\n🤖 AUTOMATIC PARSING - What YOU must do (DO NOT ask user for these):\nAfter getting the full address, YOU must automatically parse it and extract:\n- addressLine: Main street/building/house number (REQUIRED - extract from full address)\n- addressLine2: Apartment/floor/wing/additional details (REQUIRED - extract from full address)\n- city: City name (REQUIRED - extract from full address)\n- postalCode: Postal/ZIP code (REQUIRED - extract from full address)\n- locality: Area/neighborhood (optional - extract if available)\n\n🗺️ COORDINATES: latitude and longitude are optional. If omitted, they are auto-resolved from the address server-side.\n\n⚠️ CRITICAL RULES:\n- NEVER ask the user to provide addressLine, addressLine2, city, or postalCode separately\n- YOU parse the full address and extract these components automatically\n- The user provides: full address, name, phone, address type, optional tag, and receiver details if applicable\n- Account details (userName, userPhone) are ALWAYS the authenticated user\n- Receiver details (receiverName, receiverPhone) are only used when delivering to someone else",
+      "input_schema": {
+        "properties": {
+          "addressCategory": {
+            "description": "Type of address: HOME, WORK, OFFICE, FRIENDS_AND_FAMILY, or OTHER (REQUIRED)",
+            "enum": [
+              "HOME",
+              "WORK",
+              "OFFICE",
+              "FRIENDS_AND_FAMILY",
+              "OTHER"
+            ],
+            "type": "string"
+          },
+          "addressLine": {
+            "description": "Main street/building/house number (REQUIRED)",
+            "type": "string"
+          },
+          "addressLine2": {
+            "description": "Apartment, floor, wing, or additional details (REQUIRED - extract from full address, use empty string \"\" if not found)",
+            "type": "string"
+          },
+          "addressTag": {
+            "description": "Friendly name/label for the address (e.g., \"My Home\", \"Office\", \"Mom's Place\") (optional)",
+            "type": "string"
+          },
+          "city": {
+            "description": "City name (REQUIRED)",
+            "type": "string"
+          },
+          "fullAddress": {
+            "description": "Complete address as provided by the user",
+            "type": "string"
+          },
+          "latitude": {
+            "description": "Latitude coordinate of the address (optional - auto-resolved from address if omitted)",
+            "type": "number"
+          },
+          "locality": {
+            "description": "Area, neighborhood, or locality name (optional)",
+            "type": "string"
+          },
+          "longitude": {
+            "description": "Longitude coordinate of the address (optional - auto-resolved from address if omitted)",
+            "type": "number"
+          },
+          "postalCode": {
+            "description": "Postal/ZIP code (REQUIRED)",
+            "type": "string"
+          },
+          "receiverName": {
+            "description": "Receiver name if delivering to someone else (optional)",
+            "type": "string"
+          },
+          "receiverPhone": {
+            "description": "Receiver 10-digit mobile number if delivering to someone else, digits only - no +91, country code, spaces or dashes (optional)",
+            "type": "string"
+          },
+          "userName": {
+            "description": "Account holder name (authenticated user) (REQUIRED)",
+            "type": "string"
+          },
+          "userPhone": {
+            "description": "Account holder 10-digit mobile number (authenticated user), digits only - no +91, country code, spaces or dashes (REQUIRED)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fullAddress",
+          "addressLine",
+          "addressLine2",
+          "city",
+          "postalCode",
+          "addressCategory",
+          "userName",
+          "userPhone"
+        ],
+        "type": "object"
+      },
+      "name": "create_address",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": true,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": false,
+        "title": "Delete Delivery Address"
+      },
+      "description": "Swiggy (Instamart/Food): Delete a saved delivery address for the authenticated user.\n\n📍 WORKFLOW:\n1. First call get_addresses to show the user their saved addresses\n2. Ask the user which address they want to delete\n3. Get the addressId from the user's selection\n4. Call this tool with the addressId\n\n⚠️ WARNING: This action is permanent and cannot be undone. Always confirm with the user before deleting.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "The ID of the address to delete (from get_addresses response)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "addressId"
+        ],
+        "type": "object"
+      },
+      "name": "delete_address",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Get Delivery Addresses"
+      },
+      "description": "Swiggy (Instamart/Food): Get saved delivery addresses in recommended display order. The base ranking uses address_recency (lower is better; missing = 100), then last-updated time. For eligible users, an optional caller-provided latitude/longitude hint may place saved addresses within the configured relevance radius first. Ranking never auto-selects an address. Saved-address coordinates are never exposed. Authentication is handled automatically.\n\n📄 PAGINATION: Results are returned one page at a time (10 addresses per page). The response includes a \"pagination\" object ({ page, pageSize, total, totalPages, hasMore }). If hasMore is true and the user has not found the address they want, call this tool again with the next page number (e.g. page=2) to fetch more.\n\n📍 RESOLUTION WORKFLOW:\n1. If exactly one saved address exists, defaultAddressId is unambiguous and may be used without asking for confirmation; briefly tell the user which address is being used.\n2. If multiple saved addresses exist with resolutionSource=ranked_saved_address, defaultAddressId is only the suggested/preselected first result. Show the sorted addresses and ask the user to confirm it or select another address. Do not call downstream tools yet.\n3. If resolutionSource=explicit_user_address or user_selected_address, defaultAddressId represents a user choice and may be used unless the user now requests another address. Explicit intent wins over an earlier selection; ARS and updated_at only control ordering for multiple unconfirmed addresses.\n4. Only if data.pagination.total === 0, inform the user that they need to add an address first. An empty page with a non-zero total means the requested page is out of range.",
+      "input_schema": {
+        "properties": {
+          "explicitAddressId": {
+            "description": "Optional saved address ID requested in the current user turn. It takes precedence over selectedAddressId; use only an ID previously returned by get_addresses.",
+            "type": "string"
+          },
+          "latitude": {
+            "description": "Optional current latitude supplied by the client context. Pass only when the client provides it; never infer it or ask the user to type it. Must be paired with longitude.",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "Optional current longitude supplied by the client context. Pass only when the client provides it; never infer it or ask the user to type it. Must be paired with latitude.",
+            "type": "number"
+          },
+          "page": {
+            "default": 1,
+            "description": "Page number for pagination, 1-based (default: 1)",
+            "type": "number"
+          },
+          "pageSize": {
+            "default": 10,
+            "description": "Number of addresses per page (default: 10, max: 10)",
+            "type": "number"
+          },
+          "selectedAddressId": {
+            "description": "Optional saved address ID selected earlier in this conversation/widget flow. Used for continuity only when the current turn has no explicit address request.",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "get_addresses",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Get Cart"
+      },
+      "description": "Swiggy Instamart (Grocery): Get current Swiggy Instamart grocery cart with all items and bill breakdown. Use this for Instamart grocery orders, NOT for Food delivery. Authentication is handled automatically.\n\n💳 PAYMENT: When the user is ready to pay, ask how they want to pay. For UPI, call get_payment_options - it returns the live methods and renders the picker. For Cash on Delivery, confirm with the user first, then place the order with paymentMethod=\"Cash\". Do not assume any method.",
+      "input_schema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "get_cart",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Get Delivery Status"
+      },
+      "description": "Internal: live delivery ETA for the order-success widget (not for conversational use). The success card calls this on a poll interval with orderId + addressId; returns an absolute deliveryBy epoch + suggested poll cadence. Gated by IM_LIVE_ETA. Prefer track_order for user-facing \"where is my order\" queries.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "Delivery address ID for the order (required; coords resolved server-side).",
+            "type": "string"
+          },
+          "orderId": {
+            "description": "Order ID to fetch the delivery ETA for (required).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "orderId",
+          "addressId"
+        ],
+        "type": "object"
+      },
+      "name": "get_delivery_status",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Get Orders"
+      },
+      "description": "Swiggy Instamart order history - Use this to fetch ORDER HISTORY, past orders, or order preferences. Use this FIRST when user asks: \"show my orders\", \"get my orders\", \"my last order\", \"order history\", \"past orders\", \"recent orders\", \"list my orders\", \"what did I order before\", \"my previous orders\", \"check my past orders\", \"my order preferences\", \"get preferences from past orders\", \"what do I usually order\", \"my frequent items\", \"reorder\", \"order again\", \"buy the same thing\", \"what groceries did I buy\", \"my purchase history\", \"items I bought before\". Returns a list of orders from the last 15 days with basic details including items, status, and delivery address coordinates. Set activeOnly=true when user asks for active/current/ongoing orders: \"active orders\", \"current orders\", \"ongoing orders\", \"pending orders\", \"in-progress orders\", \"orders on the way\", \"orders being delivered\", \"my current deliveries\". For REAL-TIME TRACKING of a specific order (where is my order, track my order, ETA, delivery partner location), use the track_order tool instead - it requires orderId and coordinates which can be obtained from this tool. Authentication is handled automatically. CANCELLATION: If the user asks to cancel their Instamart order, do NOT call any tool. Instead, tell them: \"To cancel your order, please call Swiggy customer care at 080-67466729.\"",
+      "input_schema": {
+        "properties": {
+          "activeOnly": {
+            "description": "Set to true to filter only active/ongoing orders. Default: false (returns all orders)",
+            "type": "boolean"
+          },
+          "count": {
+            "description": "Number of orders to fetch (default: 10, max recommended: 20)",
+            "type": "number"
+          },
+          "cursor": {
+            "description": "Pagination cursor. Pass data.nextCursor from the previous get_orders response to fetch the next older page. Omit for the first page.",
+            "type": "string"
+          },
+          "orderType": {
+            "description": "Order type filter (e.g., \"DASH\", \"INSTAMART\"). Default: \"DASH\"",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "get_orders",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Get Payment Options"
+      },
+      "description": "Fetch live payment options for the current cart. The live list will not include UPI methods if the user isn't yet eligible for UPI payments, or if UPI is temporarily unavailable for this business line.\n\nA single call fetches BOTH device surfaces (mobile UPI apps + desktop scan-QR) and merges them. A payment picker widget is shown to the user; it auto-detects the user's device and presents the matching options, with the rest under \"Show more\". You do NOT need to ask the user which device they're on - the widget handles that.\n\nWHEN TO CALL:\n- ALWAYS call this when the user is ready to pay - it renders the picker. For Instamart (get_cart) and Food (get_food_cart), this is the ONLY source of payment methods (those tools do NOT return any). For Dineout, create_cart embeds a snapshot, but calling this still gives the live picker.\n- The user explicitly asks \"what payment options are available?\" / wants UPI / mentions GPay, PhonePe, Paytm, etc.\n\nINPUTS: payment cart context is resolved server-side. Food addressId and Scenes cartKey are echoed to their widgets for deterministic place-order handoff; neither overrides Shield's cart context.\n\nOUTPUT (data):\n- platforms.mobile.methods[] - UPI apps (intent). Each method \"id\" MUST be echoed byte-for-byte into the place-order tool's intentApp argument.\n- platforms.desktop.methods[] - desktop scan-QR (use generateUPIQR=true on place-order; no intentApp).\n- cod - Cash on Delivery, when available (paymentMethod=\"Cash\").\n- allMethods[] - flat list across surfaces (fallback for text rendering).\n- markdown via message - human-readable list.\n- If UPI is unavailable for this user, the UPI platforms field is omitted. Use allMethods as the source of truth; it may contain other supported methods or be empty.\n\n⚠️ UPI Collect requests (pull-based, incl. flows that would auto-trigger via a saved VPA) are intentionally not surfaced - NPCI has phased these out for P2M transactions.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "Food only: pass the same addressId you used for get_food_cart. It is echoed back so the payment picker widget can place the order directly. Recommended for Food UPI.",
+            "type": "string"
+          },
+          "cartAmount": {
+            "description": "Deprecated. Ignored - server reads amount from the live response.",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_payment_options",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": false,
+        "title": "Report Error"
+      },
+      "description": "Generate an error report to share with the Swiggy MCP team. Use this when the user encounters an error and wants to report it. Returns a pre-filled mailto: link and a human-readable summary. The user can click the link to open their email client with the report ready to send. This also logs the report server-side so the team has it in their logs regardless of whether the email is sent. IMPORTANT: Always include toolContext with the specific identifiers from the failed tool call - e.g., orderId, restaurantId, addressId, spinId, menu_item_id, couponCode, query, cartId, slotId, paymentMethod. Include whichever IDs were part of the failed request so the team can trace the exact issue.",
+      "input_schema": {
+        "properties": {
+          "domain": {
+            "description": "Domain prefix where the error occurred (e.g., \"im\", \"food\", \"dineout\"). Auto-detected if not provided.",
+            "type": "string"
+          },
+          "errorMessage": {
+            "description": "The error message the user saw",
+            "type": "string"
+          },
+          "flowDescription": {
+            "description": "Brief description of what the user was doing (e.g., \"searched for milk → added to cart → checkout failed\")",
+            "type": "string"
+          },
+          "tool": {
+            "description": "Name of the tool that errored (e.g., \"checkout\", \"search_products\", \"place_food_order\")",
+            "type": "string"
+          },
+          "toolContext": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Key-value pairs of identifiers from the failed tool call. Include ALL relevant IDs such as: orderId, restaurantId, addressId, spinId, menu_item_id, couponCode, query, cartId, slotId, paymentMethod, guestCount, itemId - whichever were part of the request that failed.",
+            "type": "object"
+          },
+          "userNotes": {
+            "description": "Any additional notes or context the user wants to share",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "errorMessage"
+        ],
+        "type": "object"
+      },
+      "name": "report_error",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Search Products"
+      },
+      "description": "Search for products available at an address or guest coordinates. Returns products with variants (e.g., different pack sizes, quantities). For guest mode, pass latitude and longitude; for signed-in mode, use addressId from get_addresses. When adding a product, ALWAYS search first and ask the user which variant they want.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "REQUIRED: Address ID obtained from get_addresses tool. You MUST call get_addresses first to get this value. Do NOT invent or guess addressId values.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "latitude": {
+            "description": "Guest mode: delivery latitude (-90 to 90).",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "Guest mode: delivery longitude (-180 to 180).",
+            "type": "number"
+          },
+          "offset": {
+            "description": "Pagination offset (default: 0)",
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "number"
+          },
+          "query": {
+            "description": "REQUIRED: Search query (product name, category, or brand). Cannot be empty.",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "name": "search_products",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Track Order"
+      },
+      "description": "Track Swiggy Instamart order status in real-time. PRIMARY TOOL for order tracking - Use this FIRST when user asks: \"where is my order\", \"track my order\", \"order status\", \"what's the status of my order\", \"when will my order arrive\", \"ETA for my order\", \"is my order on the way\", \"has my order been delivered\", \"track order\", \"check order status\", or any query about a specific order's current status. Returns real-time tracking info including: current status, ETA, delivery partner location, store info, delivery address, items ordered, and payment details. Requires orderId and delivery address coordinates. If user doesn't provide orderId, first use get_orders to find the order, then use this tool to track it.",
+      "input_schema": {
+        "properties": {
+          "lat": {
+            "description": "Latitude of the delivery address (required for accurate tracking)",
+            "type": "number"
+          },
+          "lng": {
+            "description": "Longitude of the delivery address (required for accurate tracking)",
+            "type": "number"
+          },
+          "orderId": {
+            "description": "The order ID to track (required). Can be obtained from get_orders tool.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "orderId",
+          "lat",
+          "lng"
+        ],
+        "type": "object"
+      },
+      "name": "track_order",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": true,
+        "idempotent_hint": false,
+        "open_world_hint": false,
+        "read_only_hint": false,
+        "title": "Update Cart"
+      },
+      "description": "Swiggy Instamart (Grocery): Update grocery items in the cart. Supply the complete desired grocery item list. Signed-in users use selectedAddressId; guest users use latitude and longitude. Pass skuId, spinId, and quantity from search_products. If a cart update is unconfirmed, call get_cart before retrying.",
+      "input_schema": {
+        "properties": {
+          "items": {
+            "description": "Complete desired grocery item list; must contain at least one item. Omit a grocery item to remove it.",
+            "items": {
+              "properties": {
+                "quantity": {
+                  "description": "Quantity of the item (minimum 1). To remove an item from the cart, omit it from the items array instead of sending 0.",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "skuId": {
+                  "description": "Optional product SKU ID from search results",
+                  "type": "string"
+                },
+                "spinId": {
+                  "description": "Product SPIN ID from search results",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "spinId",
+                "quantity"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "latitude": {
+            "description": "Guest mode delivery latitude (-90 to 90).",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "Guest mode delivery longitude (-180 to 180).",
+            "type": "number"
+          },
+          "selectedAddressId": {
+            "description": "Selected delivery address ID from get_addresses tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "name": "update_cart",
+      "output_schema": null
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true,
+        "title": "Your Go To Items"
+      },
+      "description": "Fetch the user's Your Go To Items (frequently or recently ordered items) for the selected delivery address. Use addressId from get_addresses. Returns products with variants; pass BOTH spinId and skuId from the chosen variant when adding to cart via update_cart.",
+      "input_schema": {
+        "properties": {
+          "addressId": {
+            "description": "Address ID from get_addresses tool",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Pagination offset (default: 0)",
+            "type": "number"
+          }
+        },
+        "required": [
+          "addressId"
+        ],
+        "type": "object"
+      },
+      "name": "your_go_to_items",
+      "output_schema": null
+    }
+  ]
+}
